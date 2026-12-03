@@ -1518,7 +1518,13 @@ public final class GlomoPayCheckoutViewController: UIViewController, WKNavigatio
         analytics.trackCheckoutClosed(Self.closeTrigger(for: source), page: visiblePage)
         didTerminate = true
         cancelOpenWatchdogs()
-        deliverToListener { $0.onPaymentTerminate(source) }
+        // Through the router, so this claims the same latch the page's own `checkout.closed`
+        // would. The direct call is the pre-router fallback only.
+        if let eventRouter {
+            eventRouter.deliverTermination(source: source)
+        } else {
+            deliverToListener { $0.onPaymentTerminate(source) }
+        }
         eventRouter?.deliverNativeClose(source: closeSource(for: source))
         flushTerminalErrorReports()
         dismiss(animated: true)

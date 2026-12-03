@@ -20,6 +20,11 @@ final class GlomoPayEventRouter {
 
     private var closedDelivered = false
 
+    /// Deliberately not `terminalDelivered`: this SDK reports a termination even after a payment
+    /// result - a host closing from `onPaymentSuccess` is still told the checkout closed - so the
+    /// outcome latch cannot stand in for this one.
+    private var terminationDelivered = false
+
     /// The types a bank or 3-D Secure page must not be able to send.
     ///
     /// `message` carries every payment and lifecycle event, including `payment.success`.
@@ -252,6 +257,19 @@ final class GlomoPayEventRouter {
         }
     }
 
+    /// Reports a termination once per checkout, whichever path ended it.
+    ///
+    /// The controller calls this for a dismissal, a back gesture or `handle.close()`; the page's
+    /// own `checkout.closed` reaches it through `complete`. Both are needed because
+    /// `dismiss(animated:)` returns long before the WebView goes away: a close already in flight
+    /// when the customer dismisses used to find the latch unclaimed and report a second ending,
+    /// after `onCheckoutClosed` had already said the checkout was over.
+    func deliverTermination(source: TerminationSource) {
+        guard !terminationDelivered else { return }
+        terminationDelivered = true
+        deliverToListener { $0.onPaymentTerminate(source) }
+    }
+
     /// Writes the close the page never sent. Needs a recognised stage: an absent `lastStage`
     /// would claim the checkout never opened. A result writes its own close, below, so no outcome
     /// can be set by the time this runs.
@@ -283,16 +301,21 @@ final class GlomoPayEventRouter {
         guard !terminalDelivered else { return false }
         // Set before the callback runs, so a host that re-enters cannot produce a second result.
         terminalDelivered = true
-        deliverToListener { listener in
-            switch result {
-            case .success(let payload):
-                listener.onPaymentSuccess(payload)
-            case .failure:
-                if let payload { listener.onPaymentFailure(payload) }
-            case .userJourney(let journey):
-                listener.onUserJourneyCompleted(journey)
-            case .cancelled:
-                listener.onPaymentTerminate(termination ?? .userDismiss)
+        switch result {
+        case .cancelled:
+            deliverTermination(source: termination ?? .userDismiss)
+        default:
+            deliverToListener { listener in
+                switch result {
+                case .success(let payload):
+                    listener.onPaymentSuccess(payload)
+                case .failure:
+                    if let payload { listener.onPaymentFailure(payload) }
+                case .userJourney(let journey):
+                    listener.onUserJourneyCompleted(journey)
+                case .cancelled:
+                    break
+                }
             }
         }
         // `.userJourney` is submitted, not settled, but the customer finished what the checkout

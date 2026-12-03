@@ -303,7 +303,7 @@ public protocol GlomoPayListener: AnyObject {
     /// On a close the page does not send, the SDK writes this itself: `completed` after a
     /// successful payment or a submitted bank transfer, `error` after a failed payment or when the
     /// customer leaves the SDK's own error screen, `user_dismissed` otherwise. On the close path
-    /// `onPaymentTerminate` comes first, though a late one can still land while the sheet dismisses.
+    /// `onPaymentTerminate` comes first, and fires at most once however the checkout ended.
     func onCheckoutClosed(_ event: GlomoCheckoutClosedEvent)
 }
 

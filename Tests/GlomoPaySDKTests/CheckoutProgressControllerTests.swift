@@ -340,6 +340,52 @@ final class CheckoutProgressControllerTests: XCTestCase {
         XCTAssertEqual(listener.log.last, "closed:user_dismissed:teleported")
     }
 
+    /// `dismiss(animated:)` returns long before the WebView goes away, so the page's own
+    /// `checkout.closed` lands after the customer has already dismissed the sheet. Each path used
+    /// to claim a latch of its own, so the merchant was told the checkout ended twice - once
+    /// before `onCheckoutClosed` and once after it.
+    func testASheetDismissWithThePagesCloseBehindItReportsOneTermination() throws {
+        let listener = OrderedCheckoutListener()
+        let controller = makeController(listener: listener)
+        try post(stage("customer_auth", step: "otp"), into: controller)
+
+        controller.presentationControllerDidDismiss(UIPresentationController(
+            presentedViewController: controller,
+            presenting: nil
+        ))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        for envelope in try sequence("page-cancel").dropFirst() {
+            try post(envelope, into: controller)
+        }
+
+        XCTAssertEqual(
+            listener.log,
+            ["stage:customer_auth", "terminate:userDismiss", "closed:user_dismissed:customer_auth"]
+        )
+        assertCloseIsLastAndSingle(listener.log)
+    }
+
+    /// Passes on `main` too: `handleResult` sets `didTerminate`, so the dismissal behind the
+    /// page's close is already a no-op. Kept as a pin of the contract, not as coverage of the
+    /// termination latch - the test above is what covers that.
+    func testThePagesCloseWithASheetDismissBehindItReportsOneTermination() throws {
+        let listener = OrderedCheckoutListener()
+        let controller = makeController(listener: listener)
+
+        try replay("page-cancel", into: controller)
+        controller.presentationControllerDidDismiss(UIPresentationController(
+            presentedViewController: controller,
+            presenting: nil
+        ))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+
+        XCTAssertEqual(
+            listener.log,
+            ["stage:customer_auth", "terminate:userDismiss", "closed:user_cancelled:customer_auth"]
+        )
+        assertCloseIsLastAndSingle(listener.log)
+    }
+
     private func webViews(in view: UIView) -> [WKWebView] {
         (view as? WKWebView).map { [$0] } ?? view.subviews.flatMap { webViews(in: $0) }
     }

@@ -6,6 +6,20 @@ This project follows [Semantic Versioning](https://semver.org/).
 Starting with 1.0.0, the public API follows Semantic Versioning. Breaking
 public API changes require a new major release.
 
+## Unreleased
+
+### Fixed
+
+- **`onPaymentTerminate` no longer fires twice for one checkout.** When the customer dismissed the
+  sheet while the page's own close was still in flight, both paths reported the ending: you were
+  told the checkout terminated, then that it closed, then that it terminated again. A merchant
+  treating `onPaymentTerminate` as "the checkout ended" - closing a screen, logging an abandonment,
+  releasing a lock - ran that handler twice. It now fires at most once, and no termination follows
+  the close. Other callbacks still can: a `payment.success` already in flight when the customer
+  dismisses delivers `onPaymentSuccess` after `onCheckoutClosed`, because only the close itself is
+  blocked. Unchanged from before: calling `close()` from inside a result callback still reports
+  `onPaymentTerminate` with `.programmatic`.
+
 ## [1.3.0] - 2026-11-27
 
 ### Added

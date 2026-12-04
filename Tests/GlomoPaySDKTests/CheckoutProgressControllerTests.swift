@@ -365,6 +365,9 @@ final class CheckoutProgressControllerTests: XCTestCase {
         assertCloseIsLastAndSingle(listener.log)
     }
 
+    /// Passes on `main` too: `handleResult` sets `didTerminate`, so the dismissal behind the
+    /// page's close is already a no-op. Kept as a pin of the contract, not as coverage of the
+    /// termination latch - the test above is what covers that.
     func testThePagesCloseWithASheetDismissBehindItReportsOneTermination() throws {
         let listener = OrderedCheckoutListener()
         let controller = makeController(listener: listener)

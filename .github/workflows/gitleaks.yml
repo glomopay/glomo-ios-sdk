@@ -1,10 +1,10 @@
-name: Secret scan (hosted)
+name: Secret scan
 
 on:
   push:
     branches: [main]
+  # No branch filter, so stacked pull requests are scanned too.
   pull_request:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -21,6 +21,8 @@ jobs:
     # request run code on our infrastructure and would publish its details in the job log.
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    # Change both together. The hash is the linux_x64 line of the release's checksums file:
+    # https://github.com/gitleaks/gitleaks/releases/download/v<version>/gitleaks_<version>_checksums.txt
     env:
       GITLEAKS_VERSION: 8.30.1
       GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb

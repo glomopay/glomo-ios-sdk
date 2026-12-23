@@ -5,6 +5,7 @@ final class GlomoPayEventRouter {
     private let onComplete: (GlomoPayResult) -> Void
     private let onWindowOpen: (URL) -> Void
     private let onWindowClose: () -> Void
+    private let onAppHandoff: (URL, @escaping (Bool) -> Void) -> Void
     private let onBridgeReady: () -> Void
     private let analytics: AnalyticsTracking
     private let errorReporter: SDKErrorReporting
@@ -39,11 +40,15 @@ final class GlomoPayEventRouter {
     /// only navigates the overlay the user is already in.
     private static let privilegedTypes: Set<String> = ["message", "dependencies.failed_to_load"]
 
+    /// Raised by the SDK, not reported by the page, so it is not one of the v1 stages.
+    private static let handoffStage = "checkout_handoff"
+
     init(
         listener: GlomoPayListener?,
         onComplete: @escaping (GlomoPayResult) -> Void,
         onWindowOpen: @escaping (URL) -> Void = { _ in },
         onWindowClose: @escaping () -> Void = {},
+        onAppHandoff: @escaping (URL, @escaping (Bool) -> Void) -> Void = { _, completion in completion(false) },
         onBridgeReady: @escaping () -> Void = {},
         analytics: AnalyticsTracking,
         errorReporter: SDKErrorReporting,
@@ -53,6 +58,7 @@ final class GlomoPayEventRouter {
         self.onComplete = onComplete
         self.onWindowOpen = onWindowOpen
         self.onWindowClose = onWindowClose
+        self.onAppHandoff = onAppHandoff
         self.onBridgeReady = onBridgeReady
         self.analytics = analytics
         self.errorReporter = errorReporter
@@ -237,6 +243,8 @@ final class GlomoPayEventRouter {
         // and no enum member behind it, which made a dashboard show a live-looking signal for a
         // journey no merchant is told about. If the page still emits it, it now falls through to
         // the default branch and is ignored, which is the correct outcome.
+        case "checkout.handoff":
+            handleAppHandoff(data)
         case "lrs.has_education_steps":
             // The page's contract is { type: 'lrs.has_education_steps', value: true }, sent only
             // when there is content; anything else is not a signal.
@@ -255,6 +263,81 @@ final class GlomoPayEventRouter {
         default:
             break
         }
+    }
+
+    /// The checkout is handing the order to the Glomo app: the page has moved to a waiting screen
+    /// and sent the link to open it on.
+    ///
+    /// The stage is the end of the SDK's involvement. Nothing closes, no result follows, and the
+    /// WebView stays on the waiting screen - the customer finishes in the other app and returns to
+    /// the merchant's app on their own. The stage is deliberately not recorded as a position
+    /// either: the SDK synthesises it rather than reading it off the page, so a close written
+    /// afterwards must not quote it.
+    private func handleAppHandoff(_ data: [String: Any]) {
+        let envelope = data["payload"] as? [String: Any] ?? [:]
+        let raw = envelope["url"] as? String ?? data["url"] as? String
+        guard let target = raw.flatMap(Self.glomoHandoffURL), let host = target.host else {
+            analytics.trackActionFailed(.appHandoff(.invalidHandoffURL, host: nil))
+            errorReporter.capture(
+                operation: "checkout_handoff_url",
+                error: RouterError("Handoff carried no url the SDK will open"),
+                context: ["keys": SentryScrubber.schemaKeys(Array(envelope.keys)).joined(separator: ",")]
+            )
+            return
+        }
+        onAppHandoff(target) { [weak self] opened in
+            self?.completeAppHandoff(envelope: envelope, target: target, host: host, opened: opened)
+        }
+    }
+
+    private func completeAppHandoff(envelope: [String: Any], target: URL, host: String, opened: Bool) {
+        guard opened else {
+            analytics.trackActionFailed(.appHandoff(.noHandoffTarget, host: host))
+            // onSdkError, not onConnectionError: nothing about this is connectivity. The customer
+            // would otherwise sit on a waiting screen for an app that never opens.
+            let error = SdkError(type: .unknown, message: "Unable to open the Glomo app.")
+            errorReporter.capture(
+                operation: "checkout_handoff_launch",
+                error: error,
+                context: ["handoff_host": host]
+            )
+            deliverToListener { $0.onSdkError([error]) }
+            complete(.failure(message: error.message, code: "UNKNOWN"))
+            return
+        }
+        analytics.trackAppHandoffSubmitted(host: host)
+        var payload = envelope
+        payload["stage"] = Self.handoffStage
+        payload["url"] = Self.withoutQuery(target)
+        let event = GlomoCheckoutStageChangedEvent(json: payload)
+        deliverToListener(reportingRelease: false) { $0.onCheckoutStageChanged(event) }
+    }
+
+    /// The link to open, or nil for anything the SDK will not hand to the system: https on a Glomo
+    /// domain, default port, no credentials. `intent://` and custom schemes never get that far.
+    private static func glomoHandoffURL(_ raw: String) -> URL? {
+        guard let url = URL(string: raw),
+              url.scheme?.lowercased() == "https",
+              let host = url.host,
+              !host.isEmpty,
+              url.port == nil,
+              url.user == nil,
+              url.password == nil,
+              TrustedOrigin.isGlomoHost(host)
+        else { return nil }
+        return url
+    }
+
+    /// The link without its query. `rawPayload` is the field a host reads and logs, and what the
+    /// page puts in a handoff link's query is the page's business rather than something to pass on
+    /// by default. The link handed to the system is untouched.
+    private static func withoutQuery(_ url: URL) -> String {
+        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            return url.absoluteString
+        }
+        components.query = nil
+        components.fragment = nil
+        return components.string ?? url.absoluteString
     }
 
     /// Reports a termination once per checkout, whichever path ended it.

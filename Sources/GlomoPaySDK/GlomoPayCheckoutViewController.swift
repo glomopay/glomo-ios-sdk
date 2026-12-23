@@ -157,6 +157,7 @@ public final class GlomoPayCheckoutViewController: UIViewController, WKNavigatio
             onComplete: { [weak self] result in self?.handleResult(result) },
             onWindowOpen: { [weak self] url in self?.openFlow(url) },
             onWindowClose: { [weak self] in self?.closeFlowFromPage() },
+            onAppHandoff: { url, completion in Self.openGlomoApp(url, completion: completion) },
             onBridgeReady: { [weak self] in self?.markBridgeReady() },
             analytics: analytics,
             errorReporter: errorReporter,
@@ -1301,6 +1302,19 @@ public final class GlomoPayCheckoutViewController: UIViewController, WKNavigatio
         guard flowWebView != nil else { return }
         analytics.trackCTAClicked(.backToCheckout, page: visiblePage)
         closeFlow()
+    }
+
+    /// Opens the Glomo app on the handoff link.
+    ///
+    /// Handed to the system rather than opened with `universalLinksOnly`, because the SDK has no
+    /// App Store fallback: where no installed app claims the link, the browser taking it is the
+    /// useful outcome and the one Android's implicit intent produces too.
+    ///
+    /// FIXME: no build of the Glomo app on `main` of glomopay/mobile-app-ios declares a verified
+    /// Associated Domain for a real glomo.one host yet, so until one does this opens the link in
+    /// the browser rather than in the app.
+    private static func openGlomoApp(_ url: URL, completion: @escaping (Bool) -> Void) {
+        UIApplication.shared.open(url, options: [:], completionHandler: completion)
     }
 
     private func handleResult(_ result: GlomoPayResult) {

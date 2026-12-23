@@ -285,13 +285,16 @@ public protocol GlomoPayListener: AnyObject {
 
     /// The customer reached a new checkout stage, or a new step within one.
     ///
-    /// LRS only, and only when checkout progress events are enabled for the merchant. Relayed
-    /// from the page; treat `stage` and the other strings as open sets.
+    /// LRS only. Relayed from the page; treat `stage` and the other strings as open sets.
+    ///
+    /// `checkout_handoff` is raised by the SDK rather than reported by the page: the checkout has
+    /// handed the order to the Glomo app and opened it. It is the last event of that checkout -
+    /// the customer continues in the other app, and no result, close or termination follows.
     func onCheckoutStageChanged(_ event: GlomoCheckoutStageChangedEvent)
 
     /// The checkout closed, with the last stage the page reported and why it ended.
     ///
-    /// At most once per checkout, under the same conditions as `onCheckoutStageChanged`. No
+    /// At most once per checkout, on LRS checkouts only. No
     /// further progress events follow it - no stage changes, and no second close. Not guaranteed,
     /// for two separate reasons: a checkout closed from host code before it reached a payment
     /// result sends none, and so does one left before the SDK has seen a stage it recognises.

@@ -68,7 +68,10 @@ final class AnalyticsCatalogueTests: XCTestCase {
                 XCTAssertTrue(["succeeded", "failed"].contains(properties["status"] as? String ?? ""), context)
                 if let errorCode { XCTAssertTrue(Self.apiErrorCodes.contains(errorCode), context) }
             case AnalyticsEventName.sdkActionSubmitted:
-                XCTAssertEqual(properties["action_name"] as? String, "bank_redirect", context)
+                XCTAssertTrue(
+                    ["bank_redirect", "app_handoff"].contains(properties["action_name"] as? String ?? ""),
+                    context
+                )
             case AnalyticsEventName.sdkActionFailed:
                 let action = properties["action_name"] as? String ?? ""
                 XCTAssertTrue(Self.errorCodesByAction[action]?.contains(errorCode ?? "") == true, context)
@@ -128,6 +131,10 @@ final class AnalyticsCatalogueTests: XCTestCase {
         }
         for error in AnalyticsEducationCarouselError.allCases {
             analytics.trackActionFailed(.educationCarousel(error))
+        }
+        analytics.trackAppHandoffSubmitted(host: "glomo.one")
+        for error in AnalyticsHandoffError.allCases {
+            analytics.trackActionFailed(.appHandoff(error, host: "glomo.one"))
         }
         for cta in AnalyticsCTAName.allCases {
             for page in AnalyticsPageName.allCases {
@@ -203,6 +210,7 @@ final class AnalyticsCatalogueTests: XCTestCase {
         "payment_payload": ["incomplete", "dropped"],
         "education_carousel": ["webview_error", "content_process_terminated", "render_failed", "other"],
         "page_load": [],
+        "app_handoff": ["invalid_handoff_url", "no_handoff_target"],
     ]
     private static let detailsByCheckoutFailure: [String: Set<String>] = [
         "invalid_init_params": ["invalid_public_key", "missing_order_id", "invalid_order_id", "invalid_server", "other"],

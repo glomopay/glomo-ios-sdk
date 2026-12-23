@@ -96,8 +96,8 @@ and no event behind it.
 checkout can be attributed to the step it stopped at rather than counted as one undifferentiated
 failure. Both have default implementations, so neither is required.
 
-**Both need checkout progress events switched on for your business**, and they only ever fire on
-LRS checkouts. Until then neither runs and the checkout behaves exactly as it does today.
+Both fire on LRS checkouts only. On any other flow neither runs and the checkout behaves exactly
+as it does today.
 
 Payment stages arrive in this order, and each stage and step pair fires at most once -
 `customer_auth` repeats once per step - so a funnel can be built by appending:
@@ -143,8 +143,8 @@ settled.
 `onCheckoutClosed` does not replace `onPaymentTerminate`, which still reports terminations as
 before.
 
-Only v1 payloads are delivered. If checkout progress events are off for your business, or the page
-sends an empty or differently versioned payload, neither callback fires.
+Only v1 payloads are delivered: where the page sends an empty or differently versioned payload,
+neither callback fires.
 
 `stage`, `step`, `provider`, `method` and `reason` are plain `String`s, not enums, because the
 contract adds values without a new payload version. Match on what you care about and ignore the

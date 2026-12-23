@@ -8,6 +8,19 @@ public API changes require a new major release.
 
 ## Unreleased
 
+### Added
+
+- LRS orders that are completed in the Glomo app now hand off to it: the SDK opens the app and
+  reports `stage: checkout_handoff` through `onCheckoutStageChanged`. That stage is the last event
+  of such a checkout - the customer finishes in the Glomo app, so no payment result, close or
+  termination follows it, and the checkout screen stays where the customer left it. Other orders
+  are unaffected.
+
+### Changed
+
+- `onCheckoutStageChanged` and `onCheckoutClosed` no longer document a per-business switch for
+  checkout progress events. They fire on LRS checkouts.
+
 ### Fixed
 
 - **`onPaymentTerminate` no longer fires twice for one checkout.** When the customer dismissed the

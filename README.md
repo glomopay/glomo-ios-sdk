@@ -107,6 +107,14 @@ Payment stages arrive in this order, and each stage and step pair fires at most 
 `opened` and `customer_auth`; `errorCode` only on `failed`. `provider` is the bank and
 `journeyType` is `redirect` or `native`.
 
+An order the customer finishes in the Glomo app also reports `checkout_handoff`, at most once, when
+the SDK opens that app. It is not a step in the order above. Checkout stays open on a waiting
+screen, so `onPaymentSuccess` or `onPaymentFailure` still follows if the order settles while it is
+open. If the customer closes checkout first, `onPaymentTerminate` fires, and `onCheckoutClosed`
+under the rules below; its `lastStage` is never `checkout_handoff`. The payment can still complete
+after that, so wait for your webhook. If the app cannot be opened, `onSdkError` fires and checkout
+closes.
+
 `onCheckoutClosed` fires at most once per checkout, with `lastStage`, `lastStep` and a `reason` of
 `user_dismissed`, `user_cancelled`, `completed`, `error` or `confirmation_timeout`. `lastStage` is
 the last stage the page reported, including one this SDK version has never heard of, and is
@@ -114,8 +122,8 @@ absent only when the page itself closed without ever reporting a stage.
 
 Swipe-dismiss, the Close button and the SDK's own connection-error screen never reach the page, so
 the SDK writes that close itself. The reason is `completed` after a successful payment or a
-submitted bank transfer, `error` after a failed payment or from the error screen, and
-`user_dismissed` otherwise - so a customer who finished paying and then dismissed the sheet is not
+submitted bank transfer, `error` after a failed payment, a failed handoff to the Glomo app or from
+the error screen, and `user_dismissed` otherwise - so a customer who finished paying and then dismissed the sheet is not
 counted as an abandonment. The SDK writes a close only once it has seen a stage it recognises,
 because an absent `lastStage` is a claim in its own right and it will not make one it cannot
 support. A checkout your own code closes before it reached a payment result reports none: the

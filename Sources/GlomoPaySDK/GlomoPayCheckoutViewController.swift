@@ -1335,8 +1335,14 @@ public final class GlomoPayCheckoutViewController: UIViewController, WKNavigatio
         switch result {
         case .success:
             analytics.trackCheckoutClosed(.sdk, page: page, paymentEvent: .paymentSuccess, hadListener: hadListener)
-        case .failure:
-            analytics.trackCheckoutClosed(.sdk, page: page, paymentEvent: .paymentFailure, hadListener: hadListener)
+        case let .failure(_, code):
+            // Only the SDK's own failures carry a code, and those are not a declined payment.
+            analytics.trackCheckoutClosed(
+                .sdk,
+                page: page,
+                paymentEvent: code == nil ? .paymentFailure : nil,
+                hadListener: hadListener
+            )
         case let .userJourney(journey):
             switch journey.journeyType {
             case .bankTransferSubmitted:

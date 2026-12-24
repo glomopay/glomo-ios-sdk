@@ -21,10 +21,15 @@ final class GlomoPayEventRouter {
 
     private var closedDelivered = false
 
+    /// A page that reloads or re-renders sends its handoff again; the app must not open twice.
+    private var handoffHandled = false
+
     /// Deliberately not `terminalDelivered`: this SDK reports a termination even after a payment
     /// result - a host closing from `onPaymentSuccess` is still told the checkout closed - so the
     /// outcome latch cannot stand in for this one.
     private var terminationDelivered = false
+
+    private var hasEnded: Bool { terminalDelivered || terminationDelivered || closedDelivered }
 
     /// The types a bank or 3-D Secure page must not be able to send.
     ///
@@ -42,6 +47,8 @@ final class GlomoPayEventRouter {
 
     /// Raised by the SDK, not reported by the page, so it is not one of the v1 stages.
     private static let handoffStage = "checkout_handoff"
+
+    private static let handoffError = SdkError(type: .unknown, message: "Unable to open the Glomo app.")
 
     init(
         listener: GlomoPayListener?,
@@ -268,12 +275,12 @@ final class GlomoPayEventRouter {
     /// The checkout is handing the order to the Glomo app: the page has moved to a waiting screen
     /// and sent the link to open it on.
     ///
-    /// The stage is the end of the SDK's involvement. Nothing closes, no result follows, and the
-    /// WebView stays on the waiting screen - the customer finishes in the other app and returns to
-    /// the merchant's app on their own. The stage is deliberately not recorded as a position
-    /// either: the SDK synthesises it rather than reading it off the page, so a close written
-    /// afterwards must not quote it.
+    /// Checkout stays open: the page reports the payment result from its waiting screen, and the
+    /// customer can still close it. The stage is deliberately not recorded as a position. The SDK
+    /// synthesises it, so a close written later must not quote it as one the page reported.
     private func handleAppHandoff(_ data: [String: Any]) {
+        guard !handoffHandled, !hasEnded else { return }
+        handoffHandled = true
         let envelope = data["payload"] as? [String: Any] ?? [:]
         let raw = envelope["url"] as? String ?? data["url"] as? String
         guard let target = raw.flatMap(Self.glomoHandoffURL), let host = target.host else {
@@ -283,6 +290,7 @@ final class GlomoPayEventRouter {
                 error: RouterError("Handoff carried no url the SDK will open"),
                 context: ["keys": SentryScrubber.schemaKeys(Array(envelope.keys)).joined(separator: ",")]
             )
+            failHandoff()
             return
         }
         onAppHandoff(target) { [weak self] opened in
@@ -293,24 +301,31 @@ final class GlomoPayEventRouter {
     private func completeAppHandoff(envelope: [String: Any], target: URL, host: String, opened: Bool) {
         guard opened else {
             analytics.trackActionFailed(.appHandoff(.noHandoffTarget, host: host))
-            // onSdkError, not onConnectionError: nothing about this is connectivity. The customer
-            // would otherwise sit on a waiting screen for an app that never opens.
-            let error = SdkError(type: .unknown, message: "Unable to open the Glomo app.")
             errorReporter.capture(
                 operation: "checkout_handoff_launch",
-                error: error,
+                error: Self.handoffError,
                 context: ["handoff_host": host]
             )
-            deliverToListener { $0.onSdkError([error]) }
-            complete(.failure(message: error.message, code: "UNKNOWN"))
+            failHandoff()
             return
         }
         analytics.trackAppHandoffSubmitted(host: host)
+        // The system answers asynchronously, so the checkout can end in between.
+        guard !hasEnded else { return }
         var payload = envelope
         payload["stage"] = Self.handoffStage
         payload["url"] = Self.withoutQuery(target)
         let event = GlomoCheckoutStageChangedEvent(json: payload)
         deliverToListener(reportingRelease: false) { $0.onCheckoutStageChanged(event) }
+    }
+
+    /// Ends the checkout: the customer would otherwise sit on a waiting screen for an app that never
+    /// opens. onSdkError, not onConnectionError, because nothing about this is connectivity.
+    private func failHandoff() {
+        guard !hasEnded else { return }
+        let error = Self.handoffError
+        deliverToListener { $0.onSdkError([error]) }
+        complete(.failure(message: error.message, code: "UNKNOWN"))
     }
 
     /// The link to open, or nil for anything the SDK will not hand to the system: https on a Glomo

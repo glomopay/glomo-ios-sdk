@@ -19,16 +19,21 @@ private func handoff(_ overrides: [String: Any?] = [:]) -> [String: Any] {
     return payload
 }
 
-private func handoffEnvelope(_ payload: [String: Any]?) -> [String: Any] {
-    var data: [String: Any] = ["type": "checkout.handoff"]
-    if let payload { data["payload"] = payload }
-    return ["type": "message", "data": data]
+private func message(_ type: String, _ payload: [String: Any]) -> [String: Any] {
+    ["type": "message", "data": ["type": type, "payload": payload]]
+}
+
+private func handoffEnvelope(_ payload: [String: Any]) -> [String: Any] {
+    message("checkout.handoff", payload)
 }
 
 final class CheckoutHandoffTests: XCTestCase {
     private let trusted: Set<String> = ["https://checkout.glomopay.com"]
     private let glomoFrame = BridgeMessageSender(origin: "https://checkout.glomopay.com", isMainFrame: true)
     private var opened: [URL] = []
+    private var openedStage: [String: Any] {
+        message("checkout.stage_changed", handoff(["stage": "opened", "url": nil]))
+    }
 
     private func makeRouter(
         listener: HandoffRecordingListener?,
@@ -62,18 +67,91 @@ final class CheckoutHandoffTests: XCTestCase {
         XCTAssertEqual(stage.version, 1)
     }
 
-    func testTheHandoffEndsTheSDKsInvolvement() {
+    func testAPaymentResultAfterTheHandoffReachesTheMerchant() {
         let listener = HandoffRecordingListener()
         var result: GlomoPayResult?
         let router = makeRouter(listener: listener, onComplete: { result = $0 })
 
         router.handle(body: handoffEnvelope(handoff()), sender: glomoFrame)
-        // What the SDK would write on a dismissal after the customer left for the other app.
+        router.handle(
+            body: message(
+                "payment.success",
+                ["orderId": "order_abc123", "paymentId": "pay_1", "signature": "sig_1"]
+            ),
+            sender: glomoFrame
+        )
+
+        XCTAssertEqual(listener.log, ["stage:checkout_handoff", "success"])
+        guard case .success? = result else { return XCTFail("expected a success result") }
+    }
+
+    func testClosingTheWaitingScreenReportsTheLastStageThePageReached() {
+        let listener = HandoffRecordingListener()
+        let router = makeRouter(listener: listener)
+
+        router.handle(body: openedStage, sender: glomoFrame)
+        router.handle(body: handoffEnvelope(handoff()), sender: glomoFrame)
+        router.deliverTermination(source: .userDismiss)
         router.deliverNativeClose(source: .userDismiss)
 
+        XCTAssertEqual(
+            listener.log,
+            ["stage:opened", "stage:checkout_handoff", "terminate:userDismiss", "closed:user_dismissed"]
+        )
+        XCTAssertEqual(listener.closes.first?.lastStage, "opened")
+    }
+
+    func testARepeatedHandoffNeitherOpensTheAppNorReportsTheStageAgain() {
+        let listener = HandoffRecordingListener()
+        let router = makeRouter(listener: listener)
+
+        router.handle(body: handoffEnvelope(handoff()), sender: glomoFrame)
+        router.handle(body: handoffEnvelope(handoff()), sender: glomoFrame)
+        router.handle(body: handoffEnvelope(handoff(["url": nil])), sender: glomoFrame)
+
+        XCTAssertEqual(opened.map(\.absoluteString), [handoffURL])
         XCTAssertEqual(listener.log, ["stage:checkout_handoff"])
-        XCTAssertTrue(listener.closes.isEmpty)
-        XCTAssertNil(result)
+        XCTAssertTrue(listener.sdkErrors.isEmpty)
+    }
+
+    func testACheckoutTheCustomerAlreadyClosedOpensNothing() {
+        let listener = HandoffRecordingListener()
+        let router = makeRouter(listener: listener)
+
+        router.deliverTermination(source: .userDismiss)
+        router.handle(body: handoffEnvelope(handoff()), sender: glomoFrame)
+
+        XCTAssertEqual(opened, [])
+        XCTAssertEqual(listener.log, ["terminate:userDismiss"])
+    }
+
+    func testACloseWhileTheAppIsOpeningIsTheLastEvent() {
+        for opens in [true, false] {
+            let listener = HandoffRecordingListener()
+            var finishOpening: ((Bool) -> Void)?
+            let router = GlomoPayEventRouter(
+                listener: listener,
+                onComplete: { _ in },
+                onAppHandoff: { _, completion in finishOpening = completion },
+                analytics: HandoffAnalytics(),
+                errorReporter: HandoffReporter(),
+                trustedOrigins: trusted
+            )
+
+            router.handle(body: openedStage, sender: glomoFrame)
+            router.handle(body: handoffEnvelope(handoff()), sender: glomoFrame)
+            router.deliverTermination(source: .userDismiss)
+            router.deliverNativeClose(source: .userDismiss)
+            finishOpening?(opens)
+
+            XCTAssertNotNil(finishOpening)
+            XCTAssertEqual(
+                listener.log,
+                ["stage:opened", "terminate:userDismiss", "closed:user_dismissed"],
+                "opens: \(opens)"
+            )
+            XCTAssertTrue(listener.sdkErrors.isEmpty, "opens: \(opens)")
+        }
     }
 
     func testTheQueryStringDoesNotTravelToTheHostApp() {
@@ -101,26 +179,33 @@ final class CheckoutHandoffTests: XCTestCase {
             opened = []
             let listener = HandoffRecordingListener()
             let reporter = HandoffReporter()
+            var result: GlomoPayResult?
 
-            makeRouter(listener: listener, reporter: reporter)
+            makeRouter(listener: listener, reporter: reporter, onComplete: { result = $0 })
                 .handle(body: handoffEnvelope(handoff(["url": url])), sender: glomoFrame)
 
             XCTAssertEqual(opened, [], "opened \(url)")
             XCTAssertEqual(listener.log, [], "reported a stage for \(url)")
             XCTAssertEqual(reporter.operations, ["checkout_handoff_url"], "no report for \(url)")
+            XCTAssertEqual(listener.sdkErrors.count, 1, "merchant not told about \(url)")
+            guard case .failure? = result else { return XCTFail("checkout left open for \(url)") }
         }
     }
 
-    func testAHandoffWithoutAURLIsReportedAndDropped() {
+    func testAHandoffWithoutAURLEndsTheCheckoutWithAnSDKError() {
         let listener = HandoffRecordingListener()
         let reporter = HandoffReporter()
+        var result: GlomoPayResult?
 
-        makeRouter(listener: listener, reporter: reporter)
-            .handle(body: handoffEnvelope(handoff(["url": nil])), sender: glomoFrame)
+        let router = makeRouter(listener: listener, reporter: reporter, onComplete: { result = $0 })
+        router.handle(body: openedStage, sender: glomoFrame)
+        router.handle(body: handoffEnvelope(handoff(["url": nil])), sender: glomoFrame)
 
         XCTAssertEqual(opened, [])
-        XCTAssertEqual(listener.log, [])
+        XCTAssertEqual(listener.log, ["stage:opened", "closed:error"])
+        XCTAssertEqual(listener.sdkErrors.first?.first?.type, .unknown)
         XCTAssertEqual(reporter.operations, ["checkout_handoff_url"])
+        guard case .failure? = result else { return XCTFail("expected a failure result") }
     }
 
     func testAnAppThatCannotBeOpenedIsAnSDKErrorAndNotAConnectionError() {

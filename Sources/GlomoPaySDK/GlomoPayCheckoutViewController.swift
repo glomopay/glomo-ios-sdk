@@ -54,6 +54,12 @@ public final class GlomoPayCheckoutViewController: UIViewController, WKNavigatio
     var scriptEvaluator: @MainActor (WKWebView, String) -> Void = { webView, script in
         webView.evaluateJavaScript(script, completionHandler: nil)
     }
+    /// Internal for tests, which have no app host to background or to open a link from.
+    var linkOpener: @MainActor (URL, @escaping (Bool) -> Void) -> Void = { url, completion in
+        UIApplication.shared.open(url, options: [:], completionHandler: completion)
+    }
+    var isAppInBackground: @MainActor () -> Bool = { UIApplication.shared.applicationState == .background }
+    private var pendingHandoff: (() -> Void)?
     private var networkSnapshotCollector: IOSNetworkPathSnapshotCollector?
     /// What `config.appColorScheme` currently resolves to. Held so a host appearance change can
     /// be told from a trait change that moved something else - a size class, a rotation.
@@ -157,6 +163,7 @@ public final class GlomoPayCheckoutViewController: UIViewController, WKNavigatio
             onComplete: { [weak self] result in self?.handleResult(result) },
             onWindowOpen: { [weak self] url in self?.openFlow(url) },
             onWindowClose: { [weak self] in self?.closeFlowFromPage() },
+            onAppHandoff: { [weak self] url, completion in self?.openGlomoApp(url, completion: completion) },
             onBridgeReady: { [weak self] in self?.markBridgeReady() },
             analytics: analytics,
             errorReporter: errorReporter,
@@ -1303,6 +1310,41 @@ public final class GlomoPayCheckoutViewController: UIViewController, WKNavigatio
         closeFlow()
     }
 
+    /// Opens the Glomo app on the handoff link.
+    ///
+    /// Handed to the system rather than opened with `universalLinksOnly`, because the SDK has no
+    /// App Store fallback: where no installed app claims the link, the browser taking it is the
+    /// useful outcome and the one Android's implicit intent produces too.
+    ///
+    /// FIXME: no build of the Glomo app on `main` of glomopay/mobile-app-ios declares a verified
+    /// Associated Domain for a real glomo.one host yet, so until one does this opens the link in
+    /// the browser rather than in the app.
+    private func openGlomoApp(_ url: URL, completion: @escaping (Bool) -> Void) {
+        // iOS refuses to open a link from the background, which would end a live checkout.
+        guard !isAppInBackground() else {
+            pendingHandoff = { [weak self] in self?.openGlomoApp(url, completion: completion) }
+            NotificationCenter.default.addObserver(
+                self,
+                selector: #selector(openPendingHandoff),
+                name: UIApplication.didBecomeActiveNotification,
+                object: nil
+            )
+            return
+        }
+        linkOpener(url, completion)
+    }
+
+    @objc private func openPendingHandoff() {
+        NotificationCenter.default.removeObserver(
+            self,
+            name: UIApplication.didBecomeActiveNotification,
+            object: nil
+        )
+        let handoff = pendingHandoff
+        pendingHandoff = nil
+        if !didTerminate { handoff?() }
+    }
+
     private func handleResult(_ result: GlomoPayResult) {
         if !didTerminate { trackCheckoutClosed(for: result) }
         didTerminate = true
@@ -1321,8 +1363,14 @@ public final class GlomoPayCheckoutViewController: UIViewController, WKNavigatio
         switch result {
         case .success:
             analytics.trackCheckoutClosed(.sdk, page: page, paymentEvent: .paymentSuccess, hadListener: hadListener)
-        case .failure:
-            analytics.trackCheckoutClosed(.sdk, page: page, paymentEvent: .paymentFailure, hadListener: hadListener)
+        case let .failure(_, code):
+            // Only the SDK's own failures carry a code, and those are not a declined payment.
+            analytics.trackCheckoutClosed(
+                .sdk,
+                page: page,
+                paymentEvent: code == nil ? .paymentFailure : nil,
+                hadListener: hadListener
+            )
         case let .userJourney(journey):
             switch journey.journeyType {
             case .bankTransferSubmitted:

@@ -96,8 +96,8 @@ and no event behind it.
 checkout can be attributed to the step it stopped at rather than counted as one undifferentiated
 failure. Both have default implementations, so neither is required.
 
-**Both need checkout progress events switched on for your business**, and they only ever fire on
-LRS checkouts. Until then neither runs and the checkout behaves exactly as it does today.
+Both fire on LRS checkouts only. On any other flow neither runs and the checkout behaves exactly
+as it does today.
 
 Payment stages arrive in this order, and each stage and step pair fires at most once -
 `customer_auth` repeats once per step - so a funnel can be built by appending:
@@ -107,6 +107,17 @@ Payment stages arrive in this order, and each stage and step pair fires at most 
 `opened` and `customer_auth`; `errorCode` only on `failed`. `provider` is the bank and
 `journeyType` is `redirect` or `native`.
 
+An order the customer finishes in the Glomo app also reports `checkout_handoff`, at most once, when
+the SDK opens that app. It is not a step in the order above. Checkout stays open on a waiting
+screen, so `onPaymentSuccess` or `onPaymentFailure` still follows if the order settles while it is
+open. If the customer closes checkout first, `onPaymentTerminate` fires, and `onCheckoutClosed`
+under the rules below; its `lastStage` is never `checkout_handoff`. The payment can still complete
+after that, so wait for your webhook.
+
+If the Glomo app is not installed, the link can open in the browser instead, and `checkout_handoff`
+is still reported. If nothing can open the link, or the page sends no usable one, `onSdkError` fires
+and checkout closes.
+
 `onCheckoutClosed` fires at most once per checkout, with `lastStage`, `lastStep` and a `reason` of
 `user_dismissed`, `user_cancelled`, `completed`, `error` or `confirmation_timeout`. `lastStage` is
 the last stage the page reported, including one this SDK version has never heard of, and is
@@ -114,8 +125,8 @@ absent only when the page itself closed without ever reporting a stage.
 
 Swipe-dismiss, the Close button and the SDK's own connection-error screen never reach the page, so
 the SDK writes that close itself. The reason is `completed` after a successful payment or a
-submitted bank transfer, `error` after a failed payment or from the error screen, and
-`user_dismissed` otherwise - so a customer who finished paying and then dismissed the sheet is not
+submitted bank transfer, `error` after a failed payment, a failed handoff to the Glomo app or from
+the error screen, and `user_dismissed` otherwise - so a customer who finished paying and then dismissed the sheet is not
 counted as an abandonment. The SDK writes a close only once it has seen a stage it recognises,
 because an absent `lastStage` is a claim in its own right and it will not make one it cannot
 support. A checkout your own code closes before it reached a payment result reports none: the
@@ -143,8 +154,8 @@ settled.
 `onCheckoutClosed` does not replace `onPaymentTerminate`, which still reports terminations as
 before.
 
-Only v1 payloads are delivered. If checkout progress events are off for your business, or the page
-sends an empty or differently versioned payload, neither callback fires.
+Only v1 payloads are delivered: where the page sends an empty or differently versioned payload,
+neither callback fires. `checkout_handoff` is not covered by this, because the SDK reports it itself.
 
 `stage`, `step`, `provider`, `method` and `reason` are plain `String`s, not enums, because the
 contract adds values without a new payload version. Match on what you care about and ignore the

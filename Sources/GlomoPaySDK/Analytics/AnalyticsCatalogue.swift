@@ -57,6 +57,7 @@ enum AnalyticsActionName: String, CaseIterable {
     case navigation
     case paymentPayload = "payment_payload"
     case educationCarousel = "education_carousel"
+    case appHandoff = "app_handoff"
 }
 
 enum AnalyticsCloseTrigger: String, CaseIterable {
@@ -103,6 +104,11 @@ enum AnalyticsNavigationError: String, CaseIterable {
     case nonHTTPScheme = "non_http_scheme"
     case invalidWindowOpenURL = "invalid_window_open_url"
     case externalHost = "external_host"
+}
+
+enum AnalyticsHandoffError: String, CaseIterable {
+    case invalidHandoffURL = "invalid_handoff_url"
+    case noHandoffTarget = "no_handoff_target"
 }
 
 enum AnalyticsPaymentPayloadError: String, CaseIterable {
@@ -270,6 +276,7 @@ enum AnalyticsActionFailure {
     case navigation(AnalyticsNavigationError, scheme: String, webViewType: AnalyticsWebViewType)
     case paymentPayload(AnalyticsPaymentPayloadError, pageEvent: AnalyticsPaymentEvent)
     case educationCarousel(AnalyticsEducationCarouselError)
+    case appHandoff(AnalyticsHandoffError, host: String?)
 
     var properties: [String: Any?] {
         switch self {
@@ -299,6 +306,12 @@ enum AnalyticsActionFailure {
             return [
                 "action_name": AnalyticsActionName.educationCarousel.rawValue,
                 "error_code": error.rawValue,
+            ]
+        case let .appHandoff(error, host):
+            return [
+                "action_name": AnalyticsActionName.appHandoff.rawValue,
+                "error_code": error.rawValue,
+                "handoff_host": host,
             ]
         }
     }
@@ -340,6 +353,14 @@ extension AnalyticsTracking {
         track(AnalyticsEventName.sdkActionSubmitted, properties: present([
             "action_name": AnalyticsActionName.bankRedirect.rawValue,
             "url_origin": urlOrigin,
+        ]))
+    }
+
+    /// Host, never the URL: the handoff link's query carries the order id.
+    func trackAppHandoffSubmitted(host: String) {
+        track(AnalyticsEventName.sdkActionSubmitted, properties: present([
+            "action_name": AnalyticsActionName.appHandoff.rawValue,
+            "handoff_host": host,
         ]))
     }
 

@@ -506,6 +506,73 @@ final class CheckoutControllerTests: XCTestCase {
         XCTAssertEqual(closed.first?.jsonProperties["page_name"] as? String, "loading")
     }
 
+    func testAFailedHandoffIsNotRecordedAsAFailedPayment() async throws {
+        let transport = RecordingAnalyticsTransport()
+        let listener = RecordingCheckoutListener()
+        let controller = makeController(listener: listener, analyticsTransport: transport)
+
+        controller.eventRouter.handle(envelope: [
+            "type": "message",
+            "data": ["type": "checkout.handoff", "payload": ["v": 1]],
+        ])
+
+        let closed = try await transport.waitForEvents(named: AnalyticsEventName.sdkCheckoutClosed, count: 1)
+        XCTAssertEqual(closed.first?.jsonProperties["trigger"] as? String, "sdk")
+        XCTAssertNil(closed.first?.jsonProperties["payment_event"])
+        XCTAssertEqual(listener.errors.count, 1)
+        XCTAssertTrue(listener.failures.isEmpty)
+    }
+
+    private func postHandoff(to controller: GlomoPayCheckoutViewController) {
+        controller.eventRouter.handle(envelope: [
+            "type": "message",
+            "data": ["type": "checkout.handoff", "payload": ["v": 1, "url": "https://glomo.one/pay/order_123456"]],
+        ])
+    }
+
+    func testAHandoffInTheBackgroundWaitsForTheCustomerToReturn() {
+        let listener = RecordingCheckoutListener()
+        let controller = makeController(listener: listener)
+        var opened: [String] = []
+        var inBackground = true
+        controller.isAppInBackground = { inBackground }
+        controller.linkOpener = { url, completion in
+            opened.append(url.absoluteString)
+            completion(true)
+        }
+
+        postHandoff(to: controller)
+        XCTAssertEqual(opened, [])
+        XCTAssertTrue(listener.errors.isEmpty)
+
+        inBackground = false
+        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+
+        XCTAssertEqual(opened, ["https://glomo.one/pay/order_123456"])
+        XCTAssertTrue(listener.errors.isEmpty)
+        XCTAssertTrue(listener.terminations.isEmpty)
+    }
+
+    func testACheckoutClosedInTheBackgroundNeverOpensTheApp() {
+        let listener = RecordingCheckoutListener()
+        let controller = makeController(listener: listener)
+        var opened: [URL] = []
+        controller.isAppInBackground = { true }
+        controller.linkOpener = { url, completion in
+            opened.append(url)
+            completion(true)
+        }
+
+        postHandoff(to: controller)
+        controller.closeCheckout()
+        controller.isAppInBackground = { false }
+        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+
+        XCTAssertEqual(opened, [])
+        XCTAssertEqual(listener.terminations, [.programmatic])
+    }
+
     func testNativeControls() async throws {
         let transport = RecordingAnalyticsTransport()
         let controller = makeController(autoClose: false, analyticsTransport: transport)

@@ -16,6 +16,7 @@ final class IsolatedSentryErrorReporter: SDKErrorReporting, @unchecked Sendable 
     private let client: SentryEnvelopeClient
     private let sessionID: String
     private let orderID: String?
+    private let publicKey: String?
     private let devMode: Bool
     private let now: () -> Date
     private let lock = NSLock()
@@ -25,10 +26,15 @@ final class IsolatedSentryErrorReporter: SDKErrorReporting, @unchecked Sendable 
     /// `orderID` is the checkout's order (or subscription) id, the same value analytics sends as
     /// `resource_id`. It is sent as the `order_id` tag because it is the key that joins a Sentry
     /// event to backend logs.
+    ///
+    /// `publicKey` is the merchant's publishable key, sent whole as the `public_key` tag. It is the
+    /// only merchant dimension available here, it matches the `public_key` analytics property so the
+    /// two sinks can be joined, and a prefix of it would identify a cohort rather than a merchant.
     init(
         client: SentryEnvelopeClient,
         sessionID: String,
         orderID: String? = nil,
+        publicKey: String? = nil,
         initialFlowType: String,
         devMode: Bool,
         now: @escaping () -> Date = Date.init
@@ -37,6 +43,7 @@ final class IsolatedSentryErrorReporter: SDKErrorReporting, @unchecked Sendable 
         self.now = now
         self.sessionID = sessionID
         self.orderID = orderID.flatMap { $0.isEmpty ? nil : String($0.prefix(200)) }
+        self.publicKey = publicKey.flatMap { $0.isEmpty ? nil : String($0.prefix(200)) }
         self.flowType = initialFlowType
         self.devMode = devMode
     }
@@ -96,6 +103,7 @@ final class IsolatedSentryErrorReporter: SDKErrorReporting, @unchecked Sendable 
             "dev_mode": String(devMode),
         ]
         tags["order_id"] = orderID
+        tags["public_key"] = publicKey
         var event: [String: Any] = [
             "level": "error",
             "logger": Self.logger,
@@ -131,6 +139,7 @@ enum SDKErrorReporterFactory {
             client: client,
             sessionID: sessionID,
             orderID: config.checkoutId,
+            publicKey: config.publicKey,
             initialFlowType: flowType,
             devMode: SDKBuildFlags.internalBuild
         )

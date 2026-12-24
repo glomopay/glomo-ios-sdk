@@ -11,15 +11,19 @@ public API changes require a new major release.
 ### Added
 
 - LRS orders that are completed in the Glomo app now hand off to it: the SDK opens the app and
-  reports `stage: checkout_handoff` through `onCheckoutStageChanged`. That stage is the last event
-  of such a checkout - the customer finishes in the Glomo app, so no payment result, close or
-  termination follows it, and the checkout screen stays where the customer left it. Other orders
-  are unaffected.
+  reports `stage: checkout_handoff` once through `onCheckoutStageChanged`. Checkout stays open on a
+  waiting screen, so `onPaymentSuccess` or `onPaymentFailure` can still follow. A customer who
+  closes checkout first produces the usual close callbacks, which do not mean the payment failed:
+  wait for the webhook. If the app cannot be opened, `onSdkError` fires and checkout closes. Other
+  orders are unaffected.
 
 ### Changed
 
 - `onCheckoutStageChanged` and `onCheckoutClosed` no longer document a per-business switch for
   checkout progress events. They fire on LRS checkouts.
+- The SDK now identifies itself and its version to the checkout page, and tags its own error
+  reports with the merchant, so a problem seen on the page or in the SDK can be traced to a
+  merchant and an SDK build. No integration change.
 
 ### Fixed
 

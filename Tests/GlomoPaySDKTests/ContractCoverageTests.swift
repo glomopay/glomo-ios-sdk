@@ -283,6 +283,21 @@ final class ContractCoverageTests: XCTestCase {
         XCTAssertEqual(values["publicKey"], "test_public_key")
         XCTAssertEqual(values["product"], "checkout-ios-sdk")
         XCTAssertEqual(values["surface"], "ios")
+        XCTAssertEqual(values["sdkVersion"], GlomoPaySDKBuild.version)
+    }
+
+    func testCheckoutURLIdentifiesTheSDKAndItsVersion() throws {
+        let config = GlomoPayConfig(publicKey: "test_public_key", orderId: "order_123456")
+
+        for orderType in ["standard", "lrs"] {
+            let url = try XCTUnwrap(ConfigManager.getCheckoutURL(config, orderType: orderType))
+            let items = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+            let values = Dictionary(uniqueKeysWithValues: items.map { ($0.name, $0.value ?? "") })
+
+            XCTAssertEqual(values["product"], "checkout-ios-sdk", orderType)
+            XCTAssertEqual(values["surface"], "ios", orderType)
+            XCTAssertEqual(values["sdkVersion"], GlomoPaySDKBuild.version, orderType)
+        }
     }
 
     func testInjectionScriptsAreIdempotentAndDoNotForcePageScrolling() {

@@ -35,6 +35,12 @@ public enum ConfigManager {
             URLQueryItem(name: "orderId", value: config.checkoutId ?? ""),
             URLQueryItem(name: "publicKey", value: config.publicKey),
             URLQueryItem(name: "mode", value: getMode(config.publicKey)),
+            // Same pair the carousel URL already carries, plus the version. The page tags its own
+            // Sentry events from these: `sdkVersion` alone cannot identify a build, because version
+            // numbers collide across the Flutter and native SDK lines.
+            URLQueryItem(name: "product", value: "checkout-ios-sdk"),
+            URLQueryItem(name: "surface", value: "ios"),
+            URLQueryItem(name: "sdkVersion", value: GlomoPaySDKBuild.version),
         ]
         if let journeyID, !journeyID.isEmpty {
             items.append(URLQueryItem(name: "journeyId", value: journeyID))
@@ -64,6 +70,7 @@ public enum ConfigManager {
             URLQueryItem(name: "publicKey", value: config.publicKey),
             URLQueryItem(name: "product", value: "checkout-ios-sdk"),
             URLQueryItem(name: "surface", value: "ios"),
+            URLQueryItem(name: "sdkVersion", value: GlomoPaySDKBuild.version),
         ]
         if let colorScheme {
             items.append(URLQueryItem(name: glomoColorSchemeQueryItem, value: colorScheme.wireName))

@@ -2,7 +2,7 @@ import XCTest
 
 @testable import GlomoPaySDK
 
-private let handoffURL = "https://glomo.one/pay/order_abc123?token=t_1"
+private let handoffURL = "https://glomo.one/pay/a%2Fb?token=t_1#frag"
 
 private func handoff(_ overrides: [String: Any?] = [:]) -> [String: Any] {
     var payload: [String: Any] = [
@@ -160,7 +160,7 @@ final class CheckoutHandoffTests: XCTestCase {
         makeRouter(listener: listener).handle(body: handoffEnvelope(handoff()), sender: glomoFrame)
 
         let stage = try! XCTUnwrap(listener.stages.first)
-        XCTAssertEqual(stage.rawPayload?["url"], "https://glomo.one/pay/order_abc123")
+        XCTAssertEqual(stage.rawPayload?["url"], "https://glomo.one/pay/a%2Fb")
     }
 
     func testOnlyAnHTTPSURLOnAGlomoDomainIsOpened() {
@@ -224,6 +224,18 @@ final class CheckoutHandoffTests: XCTestCase {
         XCTAssertEqual(code, "UNKNOWN")
     }
 
+    func testClosingFromTheHandoffErrorReportsNoTermination() {
+        let listener = HandoffRecordingListener()
+        let router = makeRouter(listener: listener, opens: false)
+        listener.onError = { router.deliverTermination(source: .programmatic) }
+
+        router.handle(body: openedStage, sender: glomoFrame)
+        router.handle(body: handoffEnvelope(handoff()), sender: glomoFrame)
+
+        XCTAssertEqual(listener.sdkErrors.count, 1)
+        XCTAssertEqual(listener.log, ["stage:opened", "closed:error"])
+    }
+
     func testAHandoffFromAnUntrustedFrameOpensNothing() {
         let listener = HandoffRecordingListener()
         let router = makeRouter(listener: listener)
@@ -248,10 +260,14 @@ private final class HandoffRecordingListener: GlomoPayListener {
     var sdkErrors: [[SdkError]] = []
     var connectionErrors: [ConnectionError] = []
     var log: [String] = []
+    var onError: (() -> Void)?
 
     func onPaymentSuccess(_ payload: GlomoPayPayload) { log.append("success") }
     func onPaymentFailure(_ payload: GlomoPayPayload) { log.append("failure") }
-    func onSdkError(_ errors: [SdkError]) { sdkErrors.append(errors) }
+    func onSdkError(_ errors: [SdkError]) {
+        sdkErrors.append(errors)
+        onError?()
+    }
     func onConnectionError(_ error: ConnectionError) { connectionErrors.append(error) }
     func onUserJourneyCompleted(_ payload: GlomoPayUserJourneyPayload) {}
     func onPaymentTerminate(_ source: TerminationSource) { log.append("terminate:\(source)") }

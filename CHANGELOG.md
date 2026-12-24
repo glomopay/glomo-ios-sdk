@@ -14,8 +14,9 @@ public API changes require a new major release.
   reports `stage: checkout_handoff` once through `onCheckoutStageChanged`. Checkout stays open on a
   waiting screen, so `onPaymentSuccess` or `onPaymentFailure` can still follow. A customer who
   closes checkout first produces the usual close callbacks, which do not mean the payment failed:
-  wait for the webhook. If the app cannot be opened, `onSdkError` fires and checkout closes. Other
-  orders are unaffected.
+  wait for the webhook. If the app is not installed, the link can open in the browser instead and
+  `checkout_handoff` is still reported. If nothing can open the link, or the page sends no usable
+  one, `onSdkError` fires and checkout closes. Other orders are unaffected.
 
 ### Changed
 

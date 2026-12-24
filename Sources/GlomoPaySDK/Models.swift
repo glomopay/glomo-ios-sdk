@@ -287,8 +287,8 @@ public protocol GlomoPayListener: AnyObject {
     ///
     /// LRS only. Relayed from the page; treat `stage` and the other strings as open sets.
     ///
-    /// `checkout_handoff` means the SDK opened the Glomo app for the customer to finish there. It
-    /// fires at most once. `onPaymentSuccess` or `onPaymentFailure` follows if checkout is still
+    /// `checkout_handoff` means the SDK opened the Glomo app for the customer to finish there, or
+    /// the browser if the app is not installed. It fires at most once. `onPaymentSuccess` or `onPaymentFailure` follows if checkout is still
     /// open when the order settles. If the customer closes checkout first, the usual close
     /// callbacks fire and do not mean the payment failed: wait for your webhook.
     func onCheckoutStageChanged(_ event: GlomoCheckoutStageChangedEvent)

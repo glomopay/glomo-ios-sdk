@@ -93,7 +93,8 @@ public struct GlomoCheckoutSegment: Equatable, Sendable {
 }
 
 /// Stages arrive in order; each stage and step pair arrives at most once. `rawPayload` holds
-/// the payload as received, including fields newer than this SDK.
+/// the payload as received, including fields newer than this SDK. `checkout_handoff` is the
+/// exception: the SDK adds it outside that order, and its `rawPayload` `url` has no query string.
 ///
 /// `@unchecked Sendable`: every stored property is a `let`, and `rawPayload` is built from
 /// `JSONSerialization` output, whose values are immutable Foundation types.

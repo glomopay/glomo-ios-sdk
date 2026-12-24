@@ -323,6 +323,9 @@ final class GlomoPayEventRouter {
     /// opens. onSdkError, not onConnectionError, because nothing about this is connectivity.
     private func failHandoff() {
         guard !hasEnded else { return }
+        // Claimed before the callback, so a host that calls close() from it hears no termination
+        // for a checkout this error already ended.
+        terminationDelivered = true
         let error = Self.handoffError
         deliverToListener { $0.onSdkError([error]) }
         complete(.failure(message: error.message, code: "UNKNOWN"))
@@ -347,12 +350,7 @@ final class GlomoPayEventRouter {
     /// page puts in a handoff link's query is the page's business rather than something to pass on
     /// by default. The link handed to the system is untouched.
     private static func withoutQuery(_ url: URL) -> String {
-        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
-            return url.absoluteString
-        }
-        components.query = nil
-        components.fragment = nil
-        return components.string ?? url.absoluteString
+        String(url.absoluteString.prefix { $0 != "?" && $0 != "#" })
     }
 
     /// Reports a termination once per checkout, whichever path ended it.

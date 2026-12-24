@@ -506,6 +506,23 @@ final class CheckoutControllerTests: XCTestCase {
         XCTAssertEqual(closed.first?.jsonProperties["page_name"] as? String, "loading")
     }
 
+    func testAFailedHandoffIsNotRecordedAsAFailedPayment() async throws {
+        let transport = RecordingAnalyticsTransport()
+        let listener = RecordingCheckoutListener()
+        let controller = makeController(listener: listener, analyticsTransport: transport)
+
+        controller.eventRouter.handle(envelope: [
+            "type": "message",
+            "data": ["type": "checkout.handoff", "payload": ["v": 1]],
+        ])
+
+        let closed = try await transport.waitForEvents(named: AnalyticsEventName.sdkCheckoutClosed, count: 1)
+        XCTAssertEqual(closed.first?.jsonProperties["trigger"] as? String, "sdk")
+        XCTAssertNil(closed.first?.jsonProperties["payment_event"])
+        XCTAssertEqual(listener.errors.count, 1)
+        XCTAssertTrue(listener.failures.isEmpty)
+    }
+
     func testNativeControls() async throws {
         let transport = RecordingAnalyticsTransport()
         let controller = makeController(autoClose: false, analyticsTransport: transport)

@@ -112,8 +112,11 @@ the SDK opens that app. It is not a step in the order above. Checkout stays open
 screen, so `onPaymentSuccess` or `onPaymentFailure` still follows if the order settles while it is
 open. If the customer closes checkout first, `onPaymentTerminate` fires, and `onCheckoutClosed`
 under the rules below; its `lastStage` is never `checkout_handoff`. The payment can still complete
-after that, so wait for your webhook. If the app cannot be opened, `onSdkError` fires and checkout
-closes.
+after that, so wait for your webhook.
+
+If the Glomo app is not installed, the link can open in the browser instead, and `checkout_handoff`
+is still reported. If nothing can open the link, or the page sends no usable one, `onSdkError` fires
+and checkout closes.
 
 `onCheckoutClosed` fires at most once per checkout, with `lastStage`, `lastStep` and a `reason` of
 `user_dismissed`, `user_cancelled`, `completed`, `error` or `confirmation_timeout`. `lastStage` is
@@ -152,7 +155,7 @@ settled.
 before.
 
 Only v1 payloads are delivered: where the page sends an empty or differently versioned payload,
-neither callback fires.
+neither callback fires. `checkout_handoff` is not covered by this, because the SDK reports it itself.
 
 `stage`, `step`, `provider`, `method` and `reason` are plain `String`s, not enums, because the
 contract adds values without a new payload version. Match on what you care about and ignore the

@@ -164,6 +164,8 @@ final class IsolatedSentryErrorReporterTests: XCTestCase {
         let event = try request.event()
         let tags = try XCTUnwrap(event["tags"] as? [String: String])
         XCTAssertEqual(tags["order_id"], "order_test_123")
+        // Whole, not a prefix: this is the only merchant dimension on the event.
+        XCTAssertEqual(tags["public_key"], "test_public_key")
         XCTAssertEqual(tags["flow_type"], "lrs")
         XCTAssertEqual(tags["operation"], "order_fetch")
         XCTAssertEqual((event["extra"] as? [String: Any])?["source"] as? String, "api")

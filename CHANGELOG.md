@@ -8,6 +8,12 @@ public API changes require a new major release.
 
 ## Unreleased
 
+### Changed
+
+- The SDK now identifies itself and its version to the checkout page, and tags its own error
+  reports with the merchant, so a problem seen on the page or in the SDK can be traced to a
+  merchant and an SDK build. No integration change.
+
 ### Fixed
 
 - **`onPaymentTerminate` no longer fires twice for one checkout.** When the customer dismissed the

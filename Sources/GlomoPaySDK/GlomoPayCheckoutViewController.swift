@@ -54,6 +54,12 @@ public final class GlomoPayCheckoutViewController: UIViewController, WKNavigatio
     var scriptEvaluator: @MainActor (WKWebView, String) -> Void = { webView, script in
         webView.evaluateJavaScript(script, completionHandler: nil)
     }
+    /// Internal for tests, which have no app host to background or to open a link from.
+    var linkOpener: @MainActor (URL, @escaping (Bool) -> Void) -> Void = { url, completion in
+        UIApplication.shared.open(url, options: [:], completionHandler: completion)
+    }
+    var isAppInBackground: @MainActor () -> Bool = { UIApplication.shared.applicationState == .background }
+    private var pendingHandoff: (() -> Void)?
     private var networkSnapshotCollector: IOSNetworkPathSnapshotCollector?
     /// What `config.appColorScheme` currently resolves to. Held so a host appearance change can
     /// be told from a trait change that moved something else - a size class, a rotation.
@@ -157,7 +163,7 @@ public final class GlomoPayCheckoutViewController: UIViewController, WKNavigatio
             onComplete: { [weak self] result in self?.handleResult(result) },
             onWindowOpen: { [weak self] url in self?.openFlow(url) },
             onWindowClose: { [weak self] in self?.closeFlowFromPage() },
-            onAppHandoff: { url, completion in Self.openGlomoApp(url, completion: completion) },
+            onAppHandoff: { [weak self] url, completion in self?.openGlomoApp(url, completion: completion) },
             onBridgeReady: { [weak self] in self?.markBridgeReady() },
             analytics: analytics,
             errorReporter: errorReporter,
@@ -1313,8 +1319,30 @@ public final class GlomoPayCheckoutViewController: UIViewController, WKNavigatio
     /// FIXME: no build of the Glomo app on `main` of glomopay/mobile-app-ios declares a verified
     /// Associated Domain for a real glomo.one host yet, so until one does this opens the link in
     /// the browser rather than in the app.
-    private static func openGlomoApp(_ url: URL, completion: @escaping (Bool) -> Void) {
-        UIApplication.shared.open(url, options: [:], completionHandler: completion)
+    private func openGlomoApp(_ url: URL, completion: @escaping (Bool) -> Void) {
+        // iOS refuses to open a link from the background, which would end a live checkout.
+        guard !isAppInBackground() else {
+            pendingHandoff = { [weak self] in self?.openGlomoApp(url, completion: completion) }
+            NotificationCenter.default.addObserver(
+                self,
+                selector: #selector(openPendingHandoff),
+                name: UIApplication.didBecomeActiveNotification,
+                object: nil
+            )
+            return
+        }
+        linkOpener(url, completion)
+    }
+
+    @objc private func openPendingHandoff() {
+        NotificationCenter.default.removeObserver(
+            self,
+            name: UIApplication.didBecomeActiveNotification,
+            object: nil
+        )
+        let handoff = pendingHandoff
+        pendingHandoff = nil
+        if !didTerminate { handoff?() }
     }
 
     private func handleResult(_ result: GlomoPayResult) {

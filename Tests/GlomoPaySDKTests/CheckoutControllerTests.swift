@@ -523,6 +523,56 @@ final class CheckoutControllerTests: XCTestCase {
         XCTAssertTrue(listener.failures.isEmpty)
     }
 
+    private func postHandoff(to controller: GlomoPayCheckoutViewController) {
+        controller.eventRouter.handle(envelope: [
+            "type": "message",
+            "data": ["type": "checkout.handoff", "payload": ["v": 1, "url": "https://glomo.one/pay/order_123456"]],
+        ])
+    }
+
+    func testAHandoffInTheBackgroundWaitsForTheCustomerToReturn() {
+        let listener = RecordingCheckoutListener()
+        let controller = makeController(listener: listener)
+        var opened: [String] = []
+        var inBackground = true
+        controller.isAppInBackground = { inBackground }
+        controller.linkOpener = { url, completion in
+            opened.append(url.absoluteString)
+            completion(true)
+        }
+
+        postHandoff(to: controller)
+        XCTAssertEqual(opened, [])
+        XCTAssertTrue(listener.errors.isEmpty)
+
+        inBackground = false
+        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+
+        XCTAssertEqual(opened, ["https://glomo.one/pay/order_123456"])
+        XCTAssertTrue(listener.errors.isEmpty)
+        XCTAssertTrue(listener.terminations.isEmpty)
+    }
+
+    func testACheckoutClosedInTheBackgroundNeverOpensTheApp() {
+        let listener = RecordingCheckoutListener()
+        let controller = makeController(listener: listener)
+        var opened: [URL] = []
+        controller.isAppInBackground = { true }
+        controller.linkOpener = { url, completion in
+            opened.append(url)
+            completion(true)
+        }
+
+        postHandoff(to: controller)
+        controller.closeCheckout()
+        controller.isAppInBackground = { false }
+        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+
+        XCTAssertEqual(opened, [])
+        XCTAssertEqual(listener.terminations, [.programmatic])
+    }
+
     func testNativeControls() async throws {
         let transport = RecordingAnalyticsTransport()
         let controller = makeController(autoClose: false, analyticsTransport: transport)
